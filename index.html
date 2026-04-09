@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>FINAL Galaxy Hand Control</title>
+
+<style>
+body{
+ margin:0;
+ overflow:hidden;
+ background:black;
+}
+
+video{
+ position:absolute;
+ top:10px;
+ right:10px;
+ width:180px;
+ opacity:0.4;
+ border-radius:10px;
+}
+</style>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+
+</head>
+
+<body>
+
+<video id="video" autoplay playsinline></video>
+
+<script>
+
+// =========================
+// SCENE
+// =========================
+
+const scene = new THREE.Scene();
+
+const camera = new THREE.PerspectiveCamera(
+ 75,
+ window.innerWidth/window.innerHeight,
+ 0.1,
+ 2000
+);
+
+camera.position.z = 55;
+
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(window.devicePixelRatio*0.8);
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+// =========================
+// PARTICLES
+// =========================
+
+const PARTICLE_COUNT = 30000;
+let positions = new Float32Array(PARTICLE_COUNT*3);
+let targets = new Float32Array(PARTICLE_COUNT*3);
+
+const geometry = new THREE.BufferGeometry();
+geometry.setAttribute("position", new THREE.BufferAttribute(positions,3));
+
+const material = new THREE.PointsMaterial({size:0.32});
+const particles = new THREE.Points(geometry, material);
+scene.add(particles);
+
+// =========================
+// TEXT
+// =========================
+
+let textPoints = [];
+
+function generateText(){
+ const canvas = document.createElement("canvas");
+ canvas.width = 1400; // canvas lebih panjang untuk teks panjang
+ canvas.height = 300;
+
+ const ctx = canvas.getContext("2d");
+ ctx.fillStyle = "white";
+ ctx.font = "bold 100px Arial";
+ ctx.textAlign = "center";
+ ctx.textBaseline = "middle";
+
+ ctx.fillText("VALDO ENGINEER⚡", canvas.width/2, canvas.height/2);
+
+ const img = ctx.getImageData(0,0,canvas.width,canvas.height);
+
+ textPoints = [];
+
+ for(let y=0; y<canvas.height; y+=4){
+  for(let x=0; x<canvas.width; x+=4){
+   const i = (y*canvas.width + x)*4;
+   if(img.data[i]>128){
+    textPoints.push({x:x-canvas.width/2, y:canvas.height/2-y});
+   }
+  }
+ }
+}
+
+generateText();
+
+// =========================
+// SHAPES
+// =========================
+
+let currentShape = "saturn";
+
+function changeShape(type){
+ currentShape = type;
+
+ for(let i=0;i<PARTICLE_COUNT;i++){
+  let x,y,z;
+
+  // SATURN
+  if(type==="saturn"){
+   if(i<PARTICLE_COUNT*0.6){
+    const phi=Math.acos(2*Math.random()-1);
+    const theta=Math.random()*Math.PI*2;
+    const r=18;
+    x=r*Math.sin(phi)*Math.cos(theta);
+    y=r*Math.sin(phi)*Math.sin(theta);
+    z=r*Math.cos(phi);
+   } else {
+    const angle=Math.random()*Math.PI*2;
+    const ringR=28+Math.random()*4;
+    x=Math.cos(angle)*ringR;
+    y=0;
+    z=Math.sin(angle)*ringR;
+   }
+  }
+
+  // GALAXY
+  else if(type==="galaxy"){
+   const arms=4;
+   const armIndex=i%arms;
+   const armAngle=armIndex*(Math.PI*2/arms);
+   const radius=Math.pow(i/PARTICLE_COUNT,0.7)*45;
+   const spin=radius*0.35;
+   const randomSpread=(Math.random()-0.5)*2.5;
+   const angle=armAngle+spin+randomSpread*0.2;
+   x=Math.cos(angle)*(radius+randomSpread);
+   z=Math.sin(angle)*(radius+randomSpread);
+   y=(Math.random()-0.5)*3;
+  }
+
+  // HEART
+  else if(type==="heart"){
+   const t=Math.random()*Math.PI*2;
+   const s=32;
+   x=s*16*Math.pow(Math.sin(t),3)/16;
+   y=s*(13*Math.cos(t)-5*Math.cos(2*t)-2*Math.cos(3*t)-Math.cos(4*t))/16;
+   z=(Math.random()-0.5)*4;
+  }
+
+  // TEXT
+  else if(type==="text"){
+   const p=textPoints[i%textPoints.length];
+   x=p.x*0.12; // skala sedikit lebih besar agar jelas
+   y=p.y*0.12;
+   z=(Math.random()-0.5)*4;
+  }
+
+  // SPREAD
+  else if(type==="spread"){
+   const r=70*Math.pow(Math.random(),0.5);
+   const theta=Math.random()*Math.PI*2;
+   const phi=Math.acos(2*Math.random()-1);
+   x=r*Math.sin(phi)*Math.cos(theta);
+   y=r*Math.sin(phi)*Math.sin(theta);
+   z=r*Math.cos(phi);
+  }
+
+  targets[i*3]=x;
+  targets[i*3+1]=y;
+  targets[i*3+2]=z;
+ }
+}
+
+changeShape("saturn");
+
+// =========================
+// HAND TRACKING
+// =========================
+
+let handX=0, handY=0;
+let smoothHandX=0, smoothHandY=0;
+const video = document.getElementById("video");
+
+const hands = new Hands({locateFile: file => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+hands.setOptions({maxNumHands:1, modelComplexity:1, minDetectionConfidence:0.7, minTrackingConfidence:0.85});
+
+function countFingers(lm){
+ let count=0;
+ if(lm[8].y<lm[6].y) count++;
+ if(lm[12].y<lm[10].y) count++;
+ if(lm[16].y<lm[14].y) count++;
+ if(lm[20].y<lm[18].y) count++;
+ return count;
+}
+
+hands.onResults(results=>{
+ if(!results.multiHandLandmarks || results.multiHandLandmarks.length===0){
+  changeShape("saturn");
+  return;
+ }
+
+ const lm = results.multiHandLandmarks[0];
+ const fingers = countFingers(lm);
+
+ let newShape="saturn";
+ if(fingers>=4) newShape="spread";
+ else if(fingers===3) newShape="galaxy";
+ else if(fingers===2) newShape="heart";
+ else if(fingers===1) newShape="text";
+
+ if(newShape!==currentShape) changeShape(newShape);
+
+ const palm = lm[9];
+ handX = (palm.x-0.5)*2;
+ handY = (palm.y-0.5)*2;
+});
+
+// =========================
+// CAMERA
+// =========================
+
+const cam = new Camera(video,{
+ onFrame: async()=>{await hands.send({image:video});},
+ width:640, height:480
+});
+cam.start();
+
+// =========================
+// ANIMATION
+// =========================
+
+let hue=0;
+
+function animate(){
+ requestAnimationFrame(animate);
+
+ const pos = geometry.attributes.position.array;
+ for(let i=0;i<PARTICLE_COUNT*3;i++){
+  pos[i] += (targets[i]-pos[i])*0.045;
+ }
+ geometry.attributes.position.needsUpdate = true;
+
+ smoothHandX = THREE.MathUtils.lerp(smoothHandX, handX, 0.08);
+ smoothHandY = THREE.MathUtils.lerp(smoothHandY, handY, 0.08);
+
+ particles.rotation.y = smoothHandX*Math.PI;
+ particles.rotation.x = smoothHandY*Math.PI;
+
+ hue += 0.002;
+ material.color.setHSL(hue%1,1,0.6);
+
+ renderer.render(scene, camera);
+}
+
+animate();
+
+</script>
+</body>
+</html>
